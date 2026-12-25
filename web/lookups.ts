@@ -32,7 +32,7 @@ const MISS_TTL_MS = DAY_MS;
 const GEOCODE_SPACING_MS = 1_100;
 export const MAX_TILE_ZOOM = 19;
 
-import { tileUrl, useYandex } from "./yandex";
+import { signWithTTL, tileUrl, useYandex, validSecret } from "./yandex";
 
 export const WEB_SETTINGS = {
   mapProvider: {
@@ -40,6 +40,9 @@ export const WEB_SETTINGS = {
     experimental_optionLabels: { osm: "OpenStreetMap", yandex: "Яндекс Карты" }, default: "osm",
     description: "Яндекс получает номера тайлов через сервер BB. При ошибке используется OpenStreetMap. После изменения обновите страницу.",
   },
+  yandexWithTTL: { type: "boolean", label: "Яндекс · подпись WithTTL", default: false,
+    description: "При отсутствии секрета или ошибке подписи используется OpenStreetMap. Запрос без подписи не повторяется." },
+  yandexSigningSecret: { type: "string", label: "Яндекс · секрет подписи", secret: true },
   yandexTilesKey: { type: "string", label: "Яндекс · ключ Tiles API", secret: true },
   webLookups: {
     type: "boolean",
@@ -157,17 +160,23 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
 
   let on: boolean = WEB_SETTINGS.webLookups.default;
   let credential = "";
+  let signingSecret = "";
+  function updateMap(current: Awaited<ReturnType<typeof settings.get>>) {
+    signingSecret = current.yandexWithTTL ? current.yandexSigningSecret?.trim() ?? "" : "";
+    credential = useYandex(current.mapProvider, current.yandexTilesKey) &&
+      (!current.yandexWithTTL || validSecret(signingSecret)) ? current.yandexTilesKey!.trim() : "";
+  }
   let settingsReady = false;
   const initialSettings = settings.get().then((current) => {
     if (!settingsReady) {
       on = current.webLookups;
-      credential = useYandex(current.mapProvider, current.yandexTilesKey) ? current.yandexTilesKey!.trim() : "";
+      updateMap(current);
       settingsReady = true;
     }
   });
   settings.onChange((next) => {
     on = next.webLookups;
-    credential = useYandex(next.mapProvider, next.yandexTilesKey) ? next.yandexTilesKey!.trim() : "";
+    updateMap(next);
     settingsReady = true;
   });
   const enabled = async () => {
@@ -318,7 +327,8 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
         if (!on) return OFF;
         if (!credential) return unavailable;
         try {
-          const response = await safeGet(tileUrl(credential, z, x, y), {
+          const url = tileUrl(credential, z, x, y);
+          const response = await safeGet(signingSecret ? signWithTTL(url, signingSecret) : url, {
             accept: "image/png", maxBytes: 1024 * 1024, timeoutMs: 5000, noRedirect: true,
           });
           if (response.ok && sniffImage(response.body) === "image/png") {

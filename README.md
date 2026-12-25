@@ -2,7 +2,7 @@
 
 # Generative UI for BB
 
-**Fork: optional Yandex Maps.** In GenUI settings enable Web lookups, enter a [Tiles API](https://yandex.ru/maps-api/docs/tiles-api/) key in the secret field, select Яндекс Карты and refresh. Only the server requests Yandex tiles. Missing credentials or a failed layer revert the map to OpenStreetMap. Point links open coordinates in Yandex Maps.
+**Fork: optional Yandex Maps.** In GenUI settings enable Web lookups, enter a [Tiles API](https://yandex.ru/maps-api/docs/tiles-api/) key in the secret field, select Яндекс Карты and refresh. Only the server requests Yandex tiles. For [WithTTL](https://yandex.ru/maps-api/docs/common/security/signature_usage.html), save the signing secret in the separate protected field and enable WithTTL. Each request is signed using the current UTC hour. Missing or invalid signing credentials disable Yandex rather than sending unsigned requests. Enforce WithTTL separately in the provider console. Missing credentials or a failed layer revert the map to OpenStreetMap. Point links open coordinates in Yandex Maps.
 
 **Your agents answer with charts, diagrams, maps, plans and forms you can use, drawn right in the chat.**
 

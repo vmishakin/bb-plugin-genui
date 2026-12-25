@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4-yandex.2
+
+Add optional server-side WithTTL signing with a separate protected credential and no unsigned retry.
+
 ## 0.3.4-yandex.1
 
 Fix normal response close racing image decoding. Add opt-in server-side Yandex Tiles, automatic OSM fallback and point links.

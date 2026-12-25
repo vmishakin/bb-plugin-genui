@@ -20,7 +20,41 @@ test("credential stays on the server and lookup opt-out wins", async () => {
   expect(await web.tile(4, 1, 2, true)).toMatchObject({ok: false, off: true});
   expect(safeGet).toHaveBeenCalledTimes(1);
 });
-import { tileUrl, useYandex } from "./yandex";
+import { signWithTTL, tileUrl, useYandex } from "./yandex";
+
+const fixture = Buffer.from(Array.from({ length: 16 }, (_, i) => i)).toString("base64url") + "==";
+test("WithTTL signs the exact path and query for the current UTC hour", () => {
+  const url = "https://api-host/api?x=1&y=2&apikey=ffffffff-ffff-ffff-ffff-ffffffffffff";
+  const sign = (time: string) => signWithTTL(url, fixture, new Date(time));
+  // Yandex documentation URL; expected value computed independently with Python hmac.
+  const expected = url + "&signature=iZWwD2Y5j_OwyUnRcW7FmzT9iaYdOABTWPXutkR9CcM=";
+  expect(sign("2025-10-08T17:59:21+03:00")).toBe(expected);
+  expect(sign("2025-10-08T14:00:00Z")).toBe(expected);
+  expect(sign("2025-10-08T15:00:00Z")).not.toBe(expected);
+  expect(() => signWithTTL(url, "invalid")).toThrow();
+});
+
+test("required mode never sends unsigned requests, including on credential changes", async () => {
+  vi.mocked(safeGet).mockClear();
+  const settings = { webLookups: true, mapProvider: "yandex", yandexTilesKey: "test-only",
+    yandexWithTTL: true, yandexSigningSecret: "" };
+  let change = (_next: typeof settings) => {};
+  const web = createWebLookups({ settings: { define: () => ({
+    get: async () => settings,
+    onChange: (listener: typeof change) => { change = listener; },
+  }) } } as unknown as Parameters<typeof createWebLookups>[0], () => { throw Error("unexpected disk cache"); });
+  expect(await web.yandexEnabled()).toBe(false);
+  await web.tile(4, 1, 2, true);
+  expect(safeGet).not.toHaveBeenCalled();
+  change({ ...settings, yandexSigningSecret: fixture });
+  expect(await web.yandexEnabled()).toBe(true);
+  vi.mocked(safeGet).mockRejectedValueOnce(new Error("unavailable"));
+  await web.tile(4, 1, 2, true);
+  expect(safeGet).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(safeGet).mock.calls[0]![0]).toMatch(/&signature=[A-Za-z0-9_-]{43}=$/);
+  change(settings);
+  expect(await web.yandexEnabled()).toBe(false);
+});
 
 test("Yandex needs both opt-in and a server credential", () => {
   expect(useYandex("osm", "test")).toBe(false);
