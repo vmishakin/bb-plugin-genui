@@ -30,6 +30,7 @@ export interface GetOptions {
   readonly timeoutMs: number;
   /** Request compressed responses (gzip/deflate/br) for text/JSON endpoints. */
   readonly compress?: boolean;
+  readonly noRedirect?: boolean;
   /** Extra request headers (conditional-request validators). */
   readonly headers?: Readonly<Record<string, string>>;
 }
@@ -213,6 +214,7 @@ export async function safeGet(input: string, options: GetOptions): Promise<Fetch
     if (result.kind === "done") {
       return { ok: true, status: result.status, url: url.href, headers: result.headers, body: result.body };
     }
+    if (options.noRedirect) return { ok: false, error: "redirect not allowed" };
     if (result.location === undefined) return { ok: false, error: "a redirect had no destination" };
     try {
       url = new URL(result.location, url);

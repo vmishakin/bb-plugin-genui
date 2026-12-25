@@ -175,8 +175,10 @@ export const rpcContract = defineRpcContract({
     input: z.object({ name: z.string().min(1).max(200), near: locatedSchema.nullable() }),
     output: z.discriminatedUnion("ok", [locatedSchema.extend({ ok: z.literal(true) }), webFailure]),
   },
+  map_provider: { input: z.object({}), output: z.object({ yandex: z.boolean() }) },
   web_tile: {
     input: z.object({
+      yandex: z.boolean().optional(),
       z: z.number().int().min(0).max(MAX_TILE_ZOOM),
       x: z.number().int().min(0),
       y: z.number().int().min(0),
@@ -338,7 +340,8 @@ export default async function plugin(bb: BbPluginApi) {
     web_search: ({ query }) => web.search(query),
     web_photo: ({ title }) => web.photo(title),
     web_geocode: ({ name, near }) => web.geocode(name, near),
-    web_tile: ({ z: zoom, x, y }) => web.tile(zoom, x, y),
+    map_provider: async () => ({ yandex: await web.yandexEnabled() }),
+    web_tile: ({ z: zoom, x, y, yandex }) => web.tile(zoom, x, y, yandex),
     async project_changes({ threadId, target, paths, blockKey: block, refresh }) {
       const parsedTarget = parseChangesTarget(target);
       if (!parsedTarget.ok) return invalid(parsedTarget.error);

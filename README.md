@@ -2,6 +2,8 @@
 
 # Generative UI for BB
 
+**Fork: optional Yandex Maps.** In GenUI settings enable Web lookups, enter a [Tiles API](https://yandex.ru/maps-api/docs/tiles-api/) key in the secret field, select Яндекс Карты and refresh. Only the server requests Yandex tiles. Missing credentials or a failed layer revert the map to OpenStreetMap. Point links open coordinates in Yandex Maps.
+
 **Your agents answer with charts, diagrams, maps, plans and forms you can use, drawn right in the chat.**
 
 <img src="docs/media/carousel.webp" width="800" alt="A carousel of components rendered in BB: an animated 3D solar system, a funnel chart, a hand-drawn flow diagram, a glass prism splitting light, a route on a map, a weighted decision, light trails from a GPU shader, a kanban board, a roadmap, a glTF chess pawn lit by an HDR, a transcript aligned word by word, an image comparison, a code review, a raymarched shader, a test report, a quiz and place cards.">

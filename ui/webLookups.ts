@@ -121,7 +121,11 @@ export function cachedTile(z: number, x: number, y: number): string | null {
 }
 
 /** One map tile as a data URL. */
-export async function loadTile(rpc: Rpc, z: number, x: number, y: number): Promise<{ readonly ok: true; readonly dataUrl: string } | Failure> {
+export async function loadTile(rpc: Rpc, z: number, x: number, y: number, yandex = false): Promise<{ readonly ok: true; readonly dataUrl: string } | Failure> {
+  if (yandex) {
+    try { return await rpc.call("web_tile", { z, x, y, yandex: true }); }
+    catch (error) { return failure(error); }
+  }
   const key = `${z}/${x}/${y}`;
   const known = tileUrls.get(key);
   if (known !== undefined) return { ok: true, dataUrl: known };

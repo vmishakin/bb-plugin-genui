@@ -32,12 +32,20 @@ const MISS_TTL_MS = DAY_MS;
 const GEOCODE_SPACING_MS = 1_100;
 export const MAX_TILE_ZOOM = 19;
 
+import { tileUrl, useYandex } from "./yandex";
+
 export const WEB_SETTINGS = {
+  mapProvider: {
+    type: "select", label: "Подложка карты", options: ["osm", "yandex"] as string[],
+    experimental_optionLabels: { osm: "OpenStreetMap", yandex: "Яндекс Карты" }, default: "osm",
+    description: "Яндекс получает номера тайлов через сервер BB. При ошибке используется OpenStreetMap. После изменения обновите страницу.",
+  },
+  yandexTilesKey: { type: "string", label: "Яндекс · ключ Tiles API", secret: true },
   webLookups: {
     type: "boolean",
     label: "Web lookups",
     description:
-      "Lets inline UI fetch from the web, through this BB server. ImageSearch and Gallery searches send their search words to Wikimedia Commons (commons.wikimedia.org) and load the photo from upload.wikimedia.org. Map sends the names of places given without coordinates to Photon (photon.komoot.io), loads map tiles from OpenStreetMap (tile.openstreetmap.org), and asks Wikipedia (en.wikipedia.org) and Commons for the lead photo of places that name a Wikipedia article. Images given as https links are fetched from the site in the link. Each request names this plugin in its User-Agent; the service sees this machine's IP address and that request, and nothing else is sent: no cookies, thread text or account details. Answers are cached in this plugin's database. Off: nothing is fetched, and those components say so.",
+      "Lets inline UI fetch from the web, through this BB server. ImageSearch and Gallery searches send their search words to Wikimedia Commons (commons.wikimedia.org) and load the photo from upload.wikimedia.org. Map sends the names of places given without coordinates to Photon (photon.komoot.io), loads tiles from Yandex if opted in (tiles.api-maps.yandex.ru) or OpenStreetMap (tile.openstreetmap.org), and asks Wikipedia (en.wikipedia.org) and Commons for the lead photo of places that name a Wikipedia article. Images given as https links are fetched from the site in the link. Each request names this plugin in its User-Agent; the service sees this machine's IP address and that request, and nothing else is sent: no cookies, thread text or account details. Answers are cached in this plugin's database. Off: nothing is fetched, and those components say so.",
     default: true,
   },
 } as const;
@@ -91,7 +99,8 @@ export interface WebLookups {
   /** Coordinates for a place name, nudged toward `near`. */
   geocode(name: string, near: Located | null): Promise<WebPlace>;
   /** One OpenStreetMap tile as a data URL. */
-  tile(z: number, x: number, y: number): Promise<WebImage>;
+  tile(z: number, x: number, y: number, yandex?: boolean): Promise<WebImage>;
+  yandexEnabled(): Promise<boolean>;
   /** The setting as last read, for code that can't wait (the agent configuration). */
   isOn(): boolean;
 }
@@ -147,15 +156,18 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
   }
 
   let on: boolean = WEB_SETTINGS.webLookups.default;
+  let credential = "";
   let settingsReady = false;
   const initialSettings = settings.get().then((current) => {
     if (!settingsReady) {
       on = current.webLookups;
+      credential = useYandex(current.mapProvider, current.yandexTilesKey) ? current.yandexTilesKey!.trim() : "";
       settingsReady = true;
     }
   });
   settings.onChange((next) => {
     on = next.webLookups;
+    credential = useYandex(next.mapProvider, next.yandexTilesKey) ? next.yandexTilesKey!.trim() : "";
     settingsReady = true;
   });
   const enabled = async () => {
@@ -288,11 +300,33 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
     });
   }
 
-  async function tile(z: number, x: number, y: number): Promise<WebImage> {
+  let nextStart = 0;
+  async function tile(z: number, x: number, y: number, yandex = false): Promise<WebImage> {
     if (!(await enabled())) return OFF;
     const span = 2 ** z;
     if (![z, x, y].every(Number.isInteger) || z < 0 || z > MAX_TILE_ZOOM || x < 0 || y < 0 || x >= span || y >= span) {
       return { ok: false, error: "no such tile" };
+    }
+    if (yandex) {
+      const unavailable = { ok: false, error: "Yandex tiles unavailable" } as const;
+      if (!credential) return unavailable;
+      // Do not store Yandex responses in the persistent OSM cache.
+      return once(`ym:${z}/${x}/${y}`, () => tiles(async (): Promise<WebImage> => {
+        const start = Math.max(Date.now(), nextStart);
+        nextStart = start + 40;
+        await new Promise(resolve => setTimeout(resolve, start - Date.now()));
+        if (!on) return OFF;
+        if (!credential) return unavailable;
+        try {
+          const response = await safeGet(tileUrl(credential, z, x, y), {
+            accept: "image/png", maxBytes: 1024 * 1024, timeoutMs: 5000, noRedirect: true,
+          });
+          if (response.ok && sniffImage(response.body) === "image/png") {
+            return { ok: true, dataUrl: dataUrl("image/png", response.body) };
+          }
+        } catch { /* Never forward request details containing a credential. */ }
+        return unavailable;
+      }));
     }
     const key = `tile:${z}/${x}/${y}`;
     return once(key, async (): Promise<WebImage> => {
@@ -324,5 +358,5 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
     });
   }
 
-  return { image, search, photo, geocode, tile, isOn: () => on };
+  return { image, search, photo, geocode, tile, yandexEnabled: async () => (await enabled()) && !!credential, isOn: () => on };
 }

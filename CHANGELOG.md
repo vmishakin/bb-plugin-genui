@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4-yandex.1
+
+Fix normal response close racing image decoding. Add opt-in server-side Yandex Tiles, automatic OSM fallback and point links.
+
 What changed in each version of the Generative UI plugin for BB. Update an install with `bb plugin update genui`; agent sessions started after the update get new components and instructions.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).

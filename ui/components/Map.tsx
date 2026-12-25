@@ -8,6 +8,7 @@
 // No map library: the projection, tiling and tour pace are mapMath.ts; tiles,
 // place names and photos come through the backend (web/lookups.ts).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { logo } from "../yandexLogo";
 import { UrlLink, useRpc } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -102,26 +103,27 @@ function useLookups(places: readonly (MapPlace | null)[]): ReadonlyMap<string, P
 }
 
 /** One map tile: fetched when drawn, faded in once decoded. */
-function MapTile({ z, x, y, left, top, size, onOff }: { z: number; x: number; y: number; left: number; top: number; size: number; onOff: () => void }) {
+function MapTile({ yandex, fallback, z, x, y, left, top, size, onOff }: { yandex: boolean; fallback: () => void; z: number; x: number; y: number; left: number; top: number; size: number; onOff: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
   const key = `${z}/${x}/${y}`;
   const [url, setUrl] = useState<{ readonly key: string; readonly url: string } | null>(() => {
-    const cached = cachedTile(z, x, y);
+    const cached = yandex ? null : cachedTile(z, x, y);
     return cached === null ? null : { key, url: cached };
   });
   const [shown, setShown] = useState(url !== null);
   useEffect(() => {
     if (url?.key === key) return;
     let live = true;
-    void loadTile(rpc, z, x, y).then((result) => {
+    void loadTile(rpc, z, x, y, yandex).then((result) => {
       if (!live) return;
       if (result.ok) setUrl({ key, url: result.dataUrl });
       else if (result.off === true) onOff();
+      else if (yandex) fallback();
     });
     return () => {
       live = false;
     };
-  }, [rpc, z, x, y, key, url, onOff]);
+  }, [rpc, z, x, y, key, url, onOff, yandex, fallback]);
   if (url?.key !== key) return null;
   return (
     <img
@@ -129,6 +131,7 @@ function MapTile({ z, x, y, left, top, size, onOff }: { z: number; x: number; y:
       alt=""
       draggable={false}
       onLoad={() => setShown(true)}
+      onError={yandex ? fallback : undefined}
       className={cn("absolute max-w-none select-none transition-opacity duration-200 motion-reduce:transition-none", shown ? "opacity-100" : "opacity-0")}
       // Half a pixel of overlap hides seams between fractional-zoom tiles.
       style={{ left: Math.floor(left), top: Math.floor(top), width: Math.ceil(size) + 1, height: Math.ceil(size) + 1 }}
@@ -315,6 +318,17 @@ export function MapView({ props }: { props: Props }) {
   const places = useMemo(() => readPlaces(items), [items]);
   const route = props.route === true;
   const lookups = useLookups(places);
+  const rpc = useRpc<typeof rpcContract>();
+  const [yandex, setYandex] = useState<boolean | null>(null);
+  const fallback = useCallback(() => setYandex(false), []);
+  useEffect(() => {
+    let live = true;
+    void rpc.call("map_provider", {}).then(
+      result => { if (live) setYandex(result.yandex); },
+      () => { if (live) fallback(); },
+    );
+    return () => { live = false; };
+  }, [rpc, fallback]);
   const dark = useDarkTheme();
   const rise = useEntrance<HTMLDivElement>(RISE);
 
@@ -572,7 +586,7 @@ export function MapView({ props }: { props: Props }) {
     : [];
   // The pin that just dropped plays its fall when it mounts; one remounted later by a pan doesn't.
   const dropping = tour.active && performance.now() - tour.droppedAt < DROP_MS ? order[tour.shown - 1] : undefined;
-  const tileFilter = dark ? "invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.6)" : undefined;
+  const tileFilter = dark && !yandex ? "invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.6)" : undefined;
 
   return (
     // Tiles are not pictures to preview: keep image-preview plugins off them.
@@ -605,11 +619,11 @@ export function MapView({ props }: { props: Props }) {
               className="relative h-64 min-w-0 cursor-grab touch-none select-none overflow-hidden rounded-lg border border-border bg-surface-recessed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing @md:h-80 @xl:h-[22rem]"
             >
               <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" style={{ filter: tileFilter }}>
-                {view !== null && size !== null && backdropZ !== null && backdropZ !== z && Math.abs(backdropZ - (z ?? 0)) <= 2 ? (
+                {view !== null && size !== null && yandex === false && backdropZ !== null && backdropZ !== z && Math.abs(backdropZ - (z ?? 0)) <= 2 ? (
                   <Backdrop view={view} size={size} z={backdropZ} />
                 ) : null}
-                {tiles.map((tile) => (
-                  <MapTile key={tile.key} z={tile.z} x={tile.x} y={tile.y} left={tile.left} top={tile.top} size={tile.size} onOff={onWebOff} />
+                {yandex !== null && tiles.map((tile) => (
+                  <MapTile yandex={yandex} fallback={fallback} key={`${yandex}:${tile.key}`} z={tile.z} x={tile.x} y={tile.y} left={tile.left} top={tile.top} size={tile.size} onOff={onWebOff} />
                 ))}
               </div>
               {routes.length === 0 ? null : (
@@ -685,6 +699,11 @@ export function MapView({ props }: { props: Props }) {
                   </button>
                 </div>
               ) : null}
+              {yandex ? (
+                <UrlLink href="https://yandex.ru/maps" className="absolute bottom-0 right-0 z-30">
+                  <img src={logo} width={88} height={48} alt="Яндекс Карты" draggable={false} />
+                </UrlLink>
+              ) : (
               <p className="absolute bottom-0 right-0 m-0 rounded-tl-md bg-background/85 px-1.5 py-0.5 text-[10px] leading-4 text-muted-foreground">
                 ©{" "}
                 <UrlLink href="https://www.openstreetmap.org/copyright" className="underline-offset-2 hover:text-foreground hover:underline">
@@ -692,6 +711,7 @@ export function MapView({ props }: { props: Props }) {
                 </UrlLink>{" "}
                 contributors
               </p>
+              )}
             </div>
             {days || routes.length > 0 ? (
               <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-0.5 text-[11px] leading-4 text-muted-foreground">
@@ -770,6 +790,12 @@ export function MapView({ props }: { props: Props }) {
                           )}
                         </span>
                       </button>
+                      {located[index] && !off ? (
+                        <UrlLink className="shrink-0 text-xs text-muted-foreground hover:underline"
+                          href={`https://yandex.ru/maps/?pt=${located[index].lng},${located[index].lat}&z=17&l=map`}>
+                          Яндекс Карты ↗
+                        </UrlLink>
+                      ) : null}
                       {place.wiki === null || off ? null : <PlacePhoto title={place.wiki} name={place.name} onOff={onWebOff} />}
                     </li>
                   );
