@@ -175,14 +175,19 @@ function hop(url: URL, options: GetOptions, deadline: AbortSignal): Promise<Hop>
             chunks.push(chunk);
           }
         });
+        let ended = false;
         res.on("end", () => {
+          ended = true;
           void decode(Buffer.concat(chunks), res.headers["content-encoding"], options.maxBytes).then(
             (body) => settle({ kind: "done", status: status === 304 ? 304 : 200, headers: res.headers, body }),
             (cause) => settle({ kind: "failed", error: failure(cause, deadline) }),
           );
         });
         res.on("error", (cause) => settle({ kind: "failed", error: failure(cause, deadline) }));
-        res.on("close", () => settle({ kind: "failed", error: "the connection closed early" }));
+        // A normal close can precede async decode completion.
+        res.on("close", () => {
+          if (!ended) settle({ kind: "failed", error: "the connection closed early" });
+        });
       },
     );
     req.on("timeout", () => req.destroy(new Error("the host stopped responding")));
