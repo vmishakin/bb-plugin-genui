@@ -32,6 +32,16 @@ test("verified images take priority and respect web opt-out", async () => {
   expect(await service({photoOverrides,webLookups:false}).search("piano")).toMatchObject({ok:false,off:true});
   expect(get).not.toHaveBeenCalled();
 });
+test("Wikimedia images keep the default contact UA, even with cached metadata", async () => {
+  const get = vi.mocked(safeGet).mockReset().mockResolvedValue({ok:false,error:"offline"});
+  await service().image("https://upload.wikimedia.org/example.jpg");
+  expect(get.mock.calls[0]?.[1].headers?.["user-agent"]).toBeUndefined();
+});
+test("verified photos retain credits and license links", async () => {
+  const pin = {url:"https://example.org/a.jpg",sourceUrl:"https://example.org/",creator:"Artist",width:700,height:400,license:"CC BY 2.0",licenseUrl:"https://creativecommons.org/licenses/by/2.0/"};
+  const web = service({photoOverrides:JSON.stringify({piano:pin})});
+  expect(await web.search("piano")).toMatchObject({ok:true,image:pin});
+});
 test("image requests identify the plugin without a URL, unlike API calls", async () => {
   const get = vi.mocked(safeGet).mockReset().mockResolvedValue({ok:false,error:"offline"});
   await service().image("https://example.org/photo.jpg");

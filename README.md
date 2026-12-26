@@ -18,6 +18,10 @@ Agents in BB answer in markdown: a table for a comparison, a numbered list for a
 
 There is nothing to set up. Once the plugin is on, agents in your threads know the components and use them on their own.
 
+## 0.3.4-yandex.4 — photo credits
+
+Retain contact information for Wikimedia downloads. Verified images can specify `license` and an HTTPS `licenseUrl`.
+
 ## 0.3.4-yandex.3 — photo recovery
 
 Retry transient Commons errors once; never cache outages as misses. Optional `openverseFallback` sends queries to Openverse when Commons fails or has no result. `photoOverrides` maps exact queries (case/space normalized) to verified `{url, sourceUrl, width, height, creator}` records. All downloads use the existing server proxy and obey Web lookups. For product photos prefer Image with a verified manufacturer URL.

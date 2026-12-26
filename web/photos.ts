@@ -6,13 +6,13 @@ const https = z.string().url().refine(value => {
   return url?.protocol === "https:" && !url.username && !url.password;
 });
 const dimensions = { width: z.number().int().positive(), height: z.number().int().positive() };
-const pin = foundImageSchema.pick({creator:true}).extend({url:https, sourceUrl:https, ...dimensions});
+const pin = foundImageSchema.pick({creator:true}).extend({url:https, sourceUrl:https, license:z.string().min(1).default("©"), licenseUrl:https.nullable().default(null), ...dimensions});
 export function readPins(raw = "{}") {
   const pins = new Map<string, FoundImage>();
   try {
     const parsed = z.record(z.string(), pin).parse(JSON.parse(raw));
     for (const [title, item] of Object.entries(parsed)) {
-      pins.set(title.trim().replace(/\s+/g, " ").toLowerCase(), {...item, title, license:"©", licenseUrl:null});
+      pins.set(title.trim().replace(/\s+/g, " ").toLowerCase(), {...item, title});
     }
   } catch { /* Invalid user settings must not break other lookups. */ }
   return pins;

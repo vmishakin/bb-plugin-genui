@@ -218,7 +218,10 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
       const hit = cached(key);
       const hitMime = hit === null ? null : metaOf(hit).mime;
       if (hit !== null && !hit.expired && typeof hitMime === "string") return { ok: true, dataUrl: dataUrl(hitMime, hit.body) };
-      const fetched = await images(() => safeGet(url, imageRequest));
+      // Wikimedia asks clients to include contact information on media requests too.
+      const options = new URL(url).hostname.endsWith(".wikimedia.org")
+        ? { ...imageRequest, headers: {} } : imageRequest;
+      const fetched = await images(() => safeGet(url, options));
       if (!fetched.ok) {
         // A stale copy beats an error when the origin is down.
         return hit !== null && typeof hitMime === "string" ? { ok: true, dataUrl: dataUrl(hitMime, hit.body) } : fetched;
