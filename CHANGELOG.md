@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4-yandex.3 — photo recovery
+
+Retry transient Commons errors once; never cache outages as misses. Optional `openverseFallback` sends queries to Openverse when Commons fails or has no result. `photoOverrides` maps exact queries (case/space normalized) to verified `{url, sourceUrl, width, height, creator}` records. All downloads use the existing server proxy and obey Web lookups. For product photos prefer Image with a verified manufacturer URL.
+
 ## 0.3.4-yandex.2
 
 Add optional server-side WithTTL signing with a separate protected credential and no unsigned retry.

@@ -1099,7 +1099,7 @@ function creditedPhoto(found: SearchedImage | null | undefined, alt: string): { 
   const source = found ? webUrl(found.sourceUrl, ["https:"]) : null;
   if (!found || image === null || source === null) return null;
   const credit = `${found.creator}, ${found.license}`.replace(/[*_`[\]\\]/g, "\\$&");
-  return { image, credit: `_Photo: ${credit}, ${link("Wikimedia Commons", source)}_` };
+  return { image, credit: `_Photo: ${credit}, ${link(source.hostname === "commons.wikimedia.org" ? "Wikimedia Commons" : "Source", source)}_` };
 }
 
 /**

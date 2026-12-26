@@ -366,7 +366,7 @@ export const COMPONENTS = {
       { name: "alt", kind: "string", optional: true },
       { name: "aspect", kind: "enum", optional: true, values: ["wide", "square", "tall"] },
     ],
-    summary: "a credited web photo of a description, for things no file shows; wide by default",
+    summary: "general photos only; for specific products use Image with a verified manufacturer photo URL or local file, never ImageSearch; wide by default",
   },
   Gallery: {
     group: "Media",

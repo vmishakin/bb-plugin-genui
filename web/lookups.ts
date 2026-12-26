@@ -13,7 +13,7 @@ import { WebCache, type CacheEntry } from "./cache";
 import { findWikiPhoto, foundImageSchema, pickImage, searchUrl, wikiPhotoSchema, type FoundImage, type WikiPhoto } from "./commons";
 import { geocodeUrl, locatedSchema, pickLocation, type Located } from "./geocode";
 import { declaresImage, sniffImage } from "./image";
-import { parseJson, safeGet, type Fetched, type GetOptions } from "./net";
+import { parseJson, safeGet, type GetOptions } from "./net";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export const MAX_REMOTE_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -34,7 +34,11 @@ export const MAX_TILE_ZOOM = 19;
 
 import { signWithTTL, tileUrl, useYandex, validSecret } from "./yandex";
 
+import { openPhotos, readPins } from "./photos";
 export const WEB_SETTINGS = {
+  openverseFallback: { type:"boolean", default:false, label:"Резервный поиск Openverse",
+    description:"Если Commons не дал фото, отправлять запрос на api.openverse.org и загружать снимки с сайтов авторов через сервер BB." },
+  photoOverrides: {type:"string", default:"{}", label:"Проверенные фото по точному запросу (JSON)"},
   mapProvider: {
     type: "select", label: "Подложка карты", options: ["osm", "yandex"] as string[],
     experimental_optionLabels: { osm: "OpenStreetMap", yandex: "Яндекс Карты" }, default: "osm",
@@ -161,7 +165,11 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
   let on: boolean = WEB_SETTINGS.webLookups.default;
   let credential = "";
   let signingSecret = "";
-  function updateMap(current: Awaited<ReturnType<typeof settings.get>>) {
+  let fallback = false;
+  let pins = readPins();
+  function updateSettings(current: Awaited<ReturnType<typeof settings.get>>) {
+    pins = readPins(current.photoOverrides);
+    fallback = !!current.openverseFallback;
     signingSecret = current.yandexWithTTL ? current.yandexSigningSecret?.trim() ?? "" : "";
     credential = useYandex(current.mapProvider, current.yandexTilesKey) &&
       (!current.yandexWithTTL || validSecret(signingSecret)) ? current.yandexTilesKey!.trim() : "";
@@ -170,13 +178,13 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
   const initialSettings = settings.get().then((current) => {
     if (!settingsReady) {
       on = current.webLookups;
-      updateMap(current);
+      updateSettings(current);
       settingsReady = true;
     }
   });
   settings.onChange((next) => {
     on = next.webLookups;
-    updateMap(next);
+    updateSettings(next);
     settingsReady = true;
   });
   const enabled = async () => {
@@ -189,6 +197,8 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
   let nextGeocodeAt = 0;
 
   const imageRequest: GetOptions = {
+    // Some product CDNs reject URLs in the UA. Keep the descriptive UA for APIs.
+    headers: { "user-agent": "bb-plugin-genui/0.3.4" },
     accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml;q=0.8",
     maxBytes: MAX_REMOTE_IMAGE_BYTES,
     timeoutMs: 10_000,
@@ -226,7 +236,10 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
     if (!(await enabled())) return OFF;
     const normalized = normalize(query);
     if (normalized === "") return { ok: false, error: "the search is empty" };
-    const key = `search:${normalized}`;
+    const pinned = pins.get(normalized);
+    if (pinned) return {ok:true, image:pinned};
+    const useOpenverse = fallback;
+    const key = `search:v2:${useOpenverse}:${normalized}`;
     const notFound: WebFailure = { ok: false, error: `no photo found for “${query.trim()}”` };
     const mem = readMetaCache<WebSearch>(key);
     if (mem.hit) return mem.value;
@@ -240,10 +253,42 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
         writeMetaCache(key, result);
         return result;
       }
-      const fetched: Fetched = await api(() => safeGet(searchUrl(normalized), jsonRequest));
-      if (!fetched.ok) return remembered !== null ? { ok: true, image: remembered } : fetched;
-      const found: FoundImage | null = pickImage(parseJson(fetched.body));
-      store(() => cache.put(key, Buffer.alloc(0), JSON.stringify({ image: found }), found === null ? MISS_TTL_MS : FOUND_TTL_MS));
+      let found: FoundImage | null = null;
+      let complete = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt) await sleep(900);
+        if (!on) return OFF;
+        const fetched = await api(() => safeGet(searchUrl(normalized), jsonRequest));
+        if (!fetched.ok) {
+          if (fetched.status && fetched.status >= 400 && fetched.status < 500) break;
+          continue;
+        }
+        const data = parseJson(fetched.body);
+        if (!data || typeof data !== "object" || "error" in data || "errors" in data) continue;
+        found = pickImage(data);
+        if (found || ("batchcomplete" in data && data.batchcomplete === true)) {
+          complete = true;
+          break;
+        }
+      }
+      if (!found && remembered) return { ok: true, image: remembered };
+      if (!found && useOpenverse && on && fallback) {
+        const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(normalized)}&page_size=5&license=by,by-sa,cc0,pdm&mature=false`;
+        const response = await api(() => safeGet(url, jsonRequest));
+        const results = response.ok ? openPhotos(parseJson(response.body), normalized) : null;
+        if (results === null) complete = false;
+        else if (results.length) {
+          for (const candidate of results.slice(0, 2)) {
+            if ((await image(candidate.url)).ok) {
+              found = candidate;
+              break;
+            }
+          }
+          complete = found !== null;
+        }
+      }
+      if (!complete) return { ok: false, error: "Поиск фото временно недоступен. Повторите позже." };
+      store(() => cache.put(key, Buffer.alloc(0), JSON.stringify({ image: found }), found === null ? META_CACHE_TTL_MS : FOUND_TTL_MS));
       const result: WebSearch = found === null ? notFound : { ok: true, image: found };
       writeMetaCache(key, result);
       return result;
@@ -302,7 +347,7 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
       const fetched = await safeGet(geocodeUrl(normalized, near), jsonRequest);
       if (!fetched.ok) return remembered !== null ? { ok: true, ...remembered } : fetched;
       const found = pickLocation(parseJson(fetched.body));
-      store(() => cache.put(key, Buffer.alloc(0), JSON.stringify({ place: found }), found === null ? MISS_TTL_MS : FOUND_TTL_MS));
+      store(() => cache.put(key, Buffer.alloc(0), JSON.stringify({ place: found }), found === null ? META_CACHE_TTL_MS : FOUND_TTL_MS));
       const result: WebPlace = found === null ? notFound : { ok: true, ...found };
       writeMetaCache(key, result);
       return result;

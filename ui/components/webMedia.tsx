@@ -26,6 +26,7 @@ const VIEWER_CREDIT = "justify-center text-white/60 [&_a:hover]:text-white";
 
 /** Photo credit: author and licence, linked to the file's Commons page (which holds the full attribution). Map cards use it too. */
 export function Credit({ image, compact = false, className }: { image: FoundImage; compact?: boolean; className?: string }) {
+  const source = image.sourceUrl.startsWith("https://commons.wikimedia.org/") ? (compact ? "Commons" : "Wikimedia Commons") : new URL(image.sourceUrl).hostname;
   return (
     <p className={cn("flex min-w-0 items-baseline gap-1 text-[11px] leading-4 text-muted-foreground", className)}>
       <span className="min-w-0 truncate" title={`${image.creator} · ${image.license}`}>
@@ -42,9 +43,9 @@ export function Credit({ image, compact = false, className }: { image: FoundImag
       <UrlLink
         href={image.sourceUrl}
         className="shrink-0 underline-offset-2 hover:text-foreground hover:underline"
-        aria-label={`Source: ${image.title} on Wikimedia Commons`}
+        aria-label={`Source: ${image.title} on ${source}`}
       >
-        {compact ? "Commons" : "Wikimedia Commons"}
+        {source}
       </UrlLink>
     </p>
   );
@@ -56,7 +57,7 @@ const ZOOM_BUTTON =
   "block w-full cursor-zoom-in p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background";
 
 /** A picture filling its box (cropped to it), faded in once decoded. */
-export function Fill({ url, alt, onFailed }: { url: string; alt: string; onFailed: () => void }) {
+export function Fill({ url, alt, onFailed, contain }: { contain?: boolean; url: string; alt: string; onFailed: () => void }) {
   const [decoded, setDecoded] = useState<string | null>(null);
   const ready = decoded === url;
   return (
@@ -70,7 +71,8 @@ export function Fill({ url, alt, onFailed }: { url: string; alt: string; onFaile
         onLoad={() => setDecoded(url)}
         onError={onFailed}
         className={cn(
-          "absolute inset-0 size-full object-cover transition-opacity duration-300 motion-reduce:transition-none",
+          "absolute inset-0 size-full transition-opacity duration-300 motion-reduce:transition-none",
+          contain ? "object-contain" : "object-cover",
           ready ? "opacity-100" : "opacity-0",
         )}
       />
@@ -84,6 +86,10 @@ const ASPECTS = {
   square: { box: "aspect-square", width: "w-full max-w-sm" },
   tall: { box: "aspect-[3/4]", width: "w-full max-w-xs" },
 } as const;
+
+function searchError(message: string, query: string) {
+  return message.startsWith("no photo found") ? `Фото по запросу «${query}» не найдено.` : "Поиск фото временно недоступен. Повторите позже.";
+}
 
 export function ImageSearch({ props }: { props: Props }) {
   const query = text(props.query).trim();
@@ -101,7 +107,7 @@ export function ImageSearch({ props }: { props: Props }) {
   if (query === "") return <ErrorLine message="ImageSearch needs a description to search for" />;
   if (found !== null && !found.ok) {
     if (found.off) return <WebOffLine what={`Photo of “${query}”`} />;
-    return <p className="text-xs leading-5 text-muted-foreground">No photo found for “{query}”.</p>;
+    return <p className="text-xs leading-5 text-muted-foreground">{searchError(found.error, query)}</p>;
   }
   if (image.status === "failed") {
     return image.off ? <WebOffLine what={`Photo of “${query}”`} /> : <ErrorLine message={`Couldn't show the photo of “${query}”: ${image.error}`} />;
@@ -121,7 +127,7 @@ export function ImageSearch({ props }: { props: Props }) {
             onClick={(event) => open(0, event.currentTarget)}
             className={cn(ZOOM_BUTTON, "absolute inset-0")}
           >
-            <Fill url={url} alt={alt} onFailed={() => setBroken(url)} />
+            <Fill contain={credit.license === "©"} url={url} alt={alt} onFailed={() => setBroken(url)} />
           </button>
         )}
       </div>
@@ -180,7 +186,7 @@ function Tile({
   const off = (found !== null && !found.ok && found.off === true) || (image.status === "failed" && image.off);
   const failure =
     found !== null && !found.ok && !off
-      ? `No photo found for “${query}”`
+      ? searchError(found.error, query ?? "")
       : image.status === "failed" && !off
         ? image.error
         : image.status === "ready" && broken === image.url
