@@ -34,3 +34,44 @@ export function openPhotos(data: unknown, query: string): FoundImage[] | null {
       width:item.width, height:item.height, creator:item.creator, license, licenseUrl:item.license_url ?? null}];
   });
 }
+// Only the explicitly enabled, fixed loopback search endpoint is trusted.
+// Result links are untrusted: the caller downloads through safeGet, never fetch.
+const localHit = z.object({url:https, img_src:https, title:z.string().optional(), resolution:z.string()});
+export async function localPhotos(query: string): Promise<FoundImage[] | null> {
+  const url = new URL("http://127.0.0.1:8080/search");
+  url.search = new URLSearchParams({q:query.replace(/[!<>]/g, " ").trim(), categories:"images", format:"json", safesearch:"2"}).toString();
+  try {
+    const response = await fetch(url, {redirect:"error", signal:AbortSignal.timeout(6000), credentials:"omit"});
+    if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("application/json")) {
+      await response.body?.cancel();
+      return null;
+    }
+    const reader = response.body.getReader();
+    let size = 0;
+    const chunks: Uint8Array[] = [];
+    while (true) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 2 * 1024 * 1024) { await reader.cancel(); return null; }
+      chunks.push(value);
+    }
+    const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!Array.isArray(data?.results)) return null;
+    if (!data.results.length) return data.unresponsive_engines?.length ? null : [];
+    const hits: FoundImage[] = [];
+    for (const raw of data.results.slice(0, 30)) {
+      const hit = localHit.safeParse(raw);
+      if (!hit.success) continue;
+      const {img_src, url:sourceUrl, resolution, title} = hit.data;
+      const match = /^(\d{1,5})\s*[x×]\s*(\d{1,5})$/i.exec(resolution.trim());
+      if (!match || img_src.length > 2048 || sourceUrl.length > 2048 || hits.some(item => item.url === img_src)) continue;
+      const width = Number(match[1]), height = Number(match[2]);
+      if (width < 320 || height < 160 || width * height > 40000000) continue;
+      hits.push({url:img_src, sourceUrl, width, height, title:title?.slice(0,240) || query,
+        creator:"SearXNG", license:"Права у владельца", licenseUrl:null});
+      if (hits.length === 3) break;
+    }
+    return hits.length ? hits : null;
+  } catch { return null; }
+}

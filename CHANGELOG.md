@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4-yandex.5 — optional local image search
+
+Enable `localImageSearch` only when you trust your SearXNG at 127.0.0.1:8080. After exact overrides, queries go to its image engines with strict safe search, then Commons/Openverse if needed. No redirects on the loopback call. Results are third-party images, not necessarily freely licensed. Public downloads still use the address-checked image proxy. Web lookups off disables all providers.
+
 ## 0.3.4-yandex.4 — photo credits
 
 Retain contact information for Wikimedia downloads. Verified images can specify `license` and an HTTPS `licenseUrl`.

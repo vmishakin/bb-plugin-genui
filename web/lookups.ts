@@ -34,8 +34,10 @@ export const MAX_TILE_ZOOM = 19;
 
 import { signWithTTL, tileUrl, useYandex, validSecret } from "./yandex";
 
-import { openPhotos, readPins } from "./photos";
+import { localPhotos, openPhotos, readPins } from "./photos";
 export const WEB_SETTINGS = {
+  localImageSearch: { type:"boolean", default:false, label:"Поиск картинок через локальный SearXNG",
+    description:"Сначала отправлять поисковую фразу в SearXNG на 127.0.0.1:8080 и его поисковикам. Загружать картинки с сайтов-источников. Затем пробовать Commons и, если включён, Openverse." },
   openverseFallback: { type:"boolean", default:false, label:"Резервный поиск Openverse",
     description:"Если Commons не дал фото, отправлять запрос на api.openverse.org и загружать снимки с сайтов авторов через сервер BB." },
   photoOverrides: {type:"string", default:"{}", label:"Проверенные фото по точному запросу (JSON)"},
@@ -52,7 +54,7 @@ export const WEB_SETTINGS = {
     type: "boolean",
     label: "Web lookups",
     description:
-      "Lets inline UI fetch from the web, through this BB server. ImageSearch and Gallery searches send their search words to Wikimedia Commons (commons.wikimedia.org) and load the photo from upload.wikimedia.org. Map sends the names of places given without coordinates to Photon (photon.komoot.io), loads tiles from Yandex if opted in (tiles.api-maps.yandex.ru) or OpenStreetMap (tile.openstreetmap.org), and asks Wikipedia (en.wikipedia.org) and Commons for the lead photo of places that name a Wikipedia article. Images given as https links are fetched from the site in the link. Each request names this plugin in its User-Agent; the service sees this machine's IP address and that request, and nothing else is sent: no cookies, thread text or account details. Answers are cached in this plugin's database. Off: nothing is fetched, and those components say so.",
+      "Lets inline UI fetch from the web, through this BB server. ImageSearch and Gallery searches send their search words to Wikimedia Commons and, when enabled, local SearXNG and its engines or Openverse. Photos load from the source sites. Map sends the names of places given without coordinates to Photon (photon.komoot.io), loads tiles from Yandex if opted in (tiles.api-maps.yandex.ru) or OpenStreetMap (tile.openstreetmap.org), and asks Wikipedia (en.wikipedia.org) and Commons for the lead photo of places that name a Wikipedia article. Images given as https links are fetched from the site in the link. Each request names this plugin in its User-Agent; the service sees this machine's IP address and that request, and nothing else is sent: no cookies, thread text or account details. Answers are cached in this plugin's database. Off: nothing is fetched, and those components say so.",
     default: true,
   },
 } as const;
@@ -166,9 +168,11 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
   let credential = "";
   let signingSecret = "";
   let fallback = false;
+  let localSearch = false;
   let pins = readPins();
   function updateSettings(current: Awaited<ReturnType<typeof settings.get>>) {
     pins = readPins(current.photoOverrides);
+    localSearch = !!current.localImageSearch;
     fallback = !!current.openverseFallback;
     signingSecret = current.yandexWithTTL ? current.yandexSigningSecret?.trim() ?? "" : "";
     credential = useYandex(current.mapProvider, current.yandexTilesKey) &&
@@ -242,7 +246,8 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
     const pinned = pins.get(normalized);
     if (pinned) return {ok:true, image:pinned};
     const useOpenverse = fallback;
-    const key = `search:v2:${useOpenverse}:${normalized}`;
+    const local = localSearch;
+    const key = `search:${local ? "local-v1" : "v2"}:${useOpenverse}:${normalized}`;
     const notFound: WebFailure = { ok: false, error: `no photo found for “${query.trim()}”` };
     const mem = readMetaCache<WebSearch>(key);
     if (mem.hit) return mem.value;
@@ -258,7 +263,21 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
       }
       let found: FoundImage | null = null;
       let complete = false;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      let localFailed = false;
+      if (local && localSearch && on) {
+        const candidates = await api(() => on && localSearch ? localPhotos(normalized) : Promise.resolve(null));
+        if (!on) return OFF;
+        for (const candidate of candidates ?? []) {
+          if (!localSearch) break;
+          if ((await image(candidate.url)).ok) {
+            found = candidate;
+            complete = true;
+            break;
+          }
+        }
+        localFailed = candidates === null || (candidates.length > 0 && !found);
+      }
+      for (let attempt = 0; !found && attempt < 2; attempt++) {
         if (attempt) await sleep(900);
         if (!on) return OFF;
         const fetched = await api(() => safeGet(searchUrl(normalized), jsonRequest));
@@ -290,7 +309,7 @@ export function createWebLookups(bb: BbPluginApi, openDb: () => Database.Databas
           complete = found !== null;
         }
       }
-      if (!complete) return { ok: false, error: "Поиск фото временно недоступен. Повторите позже." };
+      if (!complete || (!found && localFailed)) return { ok: false, error: "Поиск фото временно недоступен. Повторите позже." };
       store(() => cache.put(key, Buffer.alloc(0), JSON.stringify({ image: found }), found === null ? META_CACHE_TTL_MS : FOUND_TTL_MS));
       const result: WebSearch = found === null ? notFound : { ok: true, image: found };
       writeMetaCache(key, result);

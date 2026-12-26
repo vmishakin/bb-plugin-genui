@@ -47,3 +47,40 @@ test("image requests identify the plugin without a URL, unlike API calls", async
   await service().image("https://example.org/photo.jpg");
   expect(get.mock.calls[0]?.[1].headers?.["user-agent"]).toMatch(/^bb-plugin-genui\/[\d.]+$/);
 });
+const hit = {title:"Piano bench",url:"https://example.org/posture",img_src:"https://example.org/a.png",resolution:"900×600"};
+test("opted-in local image search uses a fixed endpoint, skips broken images and caches the winner", async () => {
+  const request = vi.fn(async (_url: URL, _options: RequestInit) => Response.json({results:[
+    {...hit,url:"javascript:alert(1)"}, {...hit,img_src:"file:///bad"}, hit, {...hit,img_src:"https://example.org/b.png"},
+  ]}));
+  vi.stubGlobal("fetch",request);
+  try {
+    const web = service({localImageSearch:true});
+    const get = vi.mocked(safeGet).mockReset().mockResolvedValueOnce({ok:false,error:"bad"})
+      .mockResolvedValue({...reply({}),headers:{"content-type":"image/png"},body:Buffer.from("89504e470d0a1a0a00000000","hex")});
+    const query = "Piano bench &safesearch=0";
+    const result = await web.search(query);
+    expect(result).toMatchObject({ok:true,image:{url:"https://example.org/b.png",sourceUrl:hit.url,width:900,height:600}});
+    expect(await web.search(query)).toEqual(result);
+    expect(request).toHaveBeenCalledOnce();
+    const [url, options] = request.mock.calls[0]!;
+    expect(url.origin + url.pathname).toBe("http://127.0.0.1:8080/search");
+    expect(url.searchParams.getAll("safesearch")).toEqual(["2"]);
+    expect(options.redirect).toBe("error");
+    expect(get).toHaveBeenCalledTimes(2);
+  } finally { vi.unstubAllGlobals(); }
+});
+test("local search is opt-in, respects global opt-out and falls back without caching an outage", async () => {
+  const request = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch",request);
+  try {
+    const get = vi.mocked(safeGet).mockReset().mockResolvedValue(reply({batchcomplete:true}));
+    await service({webLookups:false,localImageSearch:true}).search("bench");
+    expect(get).not.toHaveBeenCalled();
+    await service().search("bench");
+    expect(request).not.toHaveBeenCalled();
+    const web = service({localImageSearch:true});
+    await web.search("bench"); await web.search("bench");
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(get).toHaveBeenCalledTimes(3);
+  } finally { vi.unstubAllGlobals(); }
+});
